@@ -79,6 +79,7 @@ services:
       DB_PATH:        /palace/tokens.db
       ADMIN_PORT:     "7892"
       ADMIN_TLS_HOSTS: "${ADMIN_TLS_HOSTS:-localhost,127.0.0.1}"
+      ADMIN_ALLOWED_CIDRS: "${ADMIN_ALLOWED_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8}"
       ADMIN_USER:     "${ADMIN_USER:-admin}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}"
     mem_limit: 256m

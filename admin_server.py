@@ -10,6 +10,7 @@ TLS  : self-signed certificate generated on first start into /palace/certs
 """
 
 import html
+import ipaddress
 import logging
 import os
 import secrets
@@ -38,6 +39,9 @@ KEY_FILE       = os.path.join(CERT_DIR, "key.pem")
 TLS_HOSTS      = [h.strip() for h in os.environ.get("ADMIN_TLS_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
 SESSION_HOURS  = float(os.environ.get("ADMIN_SESSION_HOURS", "8"))
 COOKIE         = "__Host-mp_admin"
+# Only these networks may reach the admin portal at all (default: private LAN ranges).
+ALLOWED_NETS   = [ipaddress.ip_network(n.strip(), strict=False) for n in os.environ.get(
+    "ADMIN_ALLOWED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7").split(",") if n.strip()]
 
 ADMIN_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
@@ -69,6 +73,12 @@ def ensure_certificate() -> None:
     logger.warning(f"Generated self-signed admin certificate for {san} in {CERT_DIR}")
 
 
+def cert_fingerprint() -> str:
+    out = subprocess.run(["openssl", "x509", "-in", CERT_FILE, "-noout", "-fingerprint", "-sha256"],
+                         check=True, capture_output=True, text=True).stdout.strip()
+    return out.split("=", 1)[-1]
+
+
 # ── App ──────────────────────────────────────────────────────────────────────
 
 @asynccontextmanager
@@ -84,6 +94,13 @@ app = FastAPI(title="MemPalace Admin", docs_url=None, redoc_url=None,
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    try:
+        allowed = any(ipaddress.ip_address(_peer(request)) in n for n in ALLOWED_NETS)
+    except ValueError:
+        allowed = False
+    if not allowed:
+        logger.warning(f"Refused admin request from {_peer(request)} (not in ADMIN_ALLOWED_CIDRS)")
+        return HTMLResponse("Forbidden", status_code=403)
     response = await call_next(request)
     for k, v in common.BASE_SECURITY_HEADERS.items():
         response.headers.setdefault(k, v)
@@ -294,6 +311,8 @@ async def delete_token(token_id: str, _: None = Depends(require_admin)):
 
 if __name__ == "__main__":
     ensure_certificate()
+    logger.warning(f"Admin certificate SHA-256 fingerprint: {cert_fingerprint()} "
+                   "— compare with your browser's certificate details before signing in")
     uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="info",
                 proxy_headers=False, server_header=False,
                 ssl_certfile=CERT_FILE, ssl_keyfile=KEY_FILE)

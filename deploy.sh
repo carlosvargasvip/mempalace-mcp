@@ -79,7 +79,10 @@ SERVER_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
 
 info "MemPalace Bridge is running"
 echo ""
-echo "  Admin portal : https://$SERVER_IP:7892  (self-signed certificate — accept the browser warning once)"
+echo "  Admin portal : https://$SERVER_IP:7892  (self-signed certificate)"
+sleep 3
+FP=$(openssl x509 -in "$PALACE_DIR/certs/cert.pem" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)
+[ -n "$FP" ] && echo "  Cert SHA-256 : $FP  (check it matches in the browser before accepting)"
 echo "  MCP endpoint : http://$SERVER_IP:7891/sse"
 echo "  Health check : http://$SERVER_IP:7891/health"
 echo ""

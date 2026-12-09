@@ -398,7 +398,7 @@ Both require a Bearer token, and a session can only be used by the token that op
 - Consent page: values HTML-escaped, strict CSP, redirect host shown, per-IP lockout (5 failures / 15 min, IPv6 grouped by /64).
 - Dynamic client registration accepts only `https` redirect URIs (or `http` on loopback) and is rate-limited.
 - Services refuse to start with a weak/default password (<16 chars) or without an `https` `PUBLIC_URL`.
-- Admin portal: HTTPS only, login page with an 8-hour HttpOnly/Secure/SameSite=Strict session cookie, per-IP lockout.
+- Admin portal: HTTPS only (cert fingerprint logged at startup), source IPs limited by `ADMIN_ALLOWED_CIDRS`, login page with an 8-hour HttpOnly/Secure/SameSite=Strict session cookie, per-IP lockout.
 - Containers run as UID 1000 with a read-only root filesystem, all capabilities dropped and memory/PID limits.
 - `TRUSTED_PROXIES` (default: private ranges) controls which peers may set `CF-Connecting-IP`.
 
