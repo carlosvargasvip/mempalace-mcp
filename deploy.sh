@@ -4,6 +4,7 @@ set -euo pipefail
 IMAGE="ghcr.io/carlosvargasvip/mempalace-mcp:latest"
 PALACE_DIR="/opt/mempalace"
 DATA_DIR="$PALACE_DIR/data"
+HOME_DIR="$PALACE_DIR/home"   # mounted at /root/.mempalace (knowledge graph)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 GREEN='\033[0;32m'
@@ -23,13 +24,15 @@ docker compose version >/dev/null 2>&1 || error "Docker Compose V2 is not instal
 cd "$SCRIPT_DIR"
 
 # ── 1. Data directory ────────────────────────────────────────────────────────
-if [ ! -d "$DATA_DIR" ]; then
-    info "Creating $DATA_DIR"
-    sudo mkdir -p "$DATA_DIR"
-    sudo chown "$(id -u):$(id -g)" "$PALACE_DIR" "$DATA_DIR"
-else
-    info "Data directory exists"
-fi
+for d in "$DATA_DIR" "$HOME_DIR"; do
+    if [ ! -d "$d" ]; then
+        info "Creating $d"
+        sudo mkdir -p "$d"
+        sudo chown "$(id -u):$(id -g)" "$PALACE_DIR" "$d"
+    else
+        info "$d exists"
+    fi
+done
 
 # ── 2. Environment file ─────────────────────────────────────────────────────
 if [ ! -f .env ]; then
@@ -57,9 +60,9 @@ docker pull "$IMAGE"
 # ── 4. Initialize palace ────────────────────────────────────────────────────
 if [ ! -f "$DATA_DIR/mempalace.yaml" ]; then
     info "Initializing MemPalace data store..."
-    echo "" | docker run --rm -i -v "$PALACE_DIR:/palace" "$IMAGE" mempalace init /palace/data
+    echo "" | docker run --rm -i -v "$PALACE_DIR:/palace" -v "$HOME_DIR:/root/.mempalace" "$IMAGE" mempalace init /palace/data
     info "Building ChromaDB index..."
-    docker run --rm -v "$PALACE_DIR:/palace" "$IMAGE" mempalace mine /palace/data
+    docker run --rm -v "$PALACE_DIR:/palace" -v "$HOME_DIR:/root/.mempalace" "$IMAGE" mempalace mine /palace/data
 else
     info "Palace already initialized"
 fi

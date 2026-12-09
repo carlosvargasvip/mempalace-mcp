@@ -48,7 +48,7 @@ Two FastAPI services sharing a SQLite database and ChromaDB volume:
 
 **Data flow:** Client → Cloudflare Tunnel → `/sse` (Bearer auth) → subprocess stdin/stdout → SSE events back to client
 
-**Shared state:** Both services read/write `/palace/tokens.db` (SQLite). ChromaDB data lives at `/palace/data`. Host volume is `/opt/mempalace`.
+**Shared state:** Both services read/write `/palace/tokens.db` (SQLite). ChromaDB data lives at `/palace/data`. MemPalace's `~/.mempalace` (knowledge graph, entity registry) is bind-mounted from `/opt/mempalace/home` — without that mount the KG lives in the container layer and is lost on recreate. Host volume is `/opt/mempalace`. `mempalace`/`chromadb` are pinned; upgrade only after a backup.
 
 ## Authentication
 

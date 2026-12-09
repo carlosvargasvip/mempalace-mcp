@@ -8,9 +8,13 @@
 #
 #  Volume
 #  ──────
-#  /opt/mempalace on the host is the single source of truth.
-#  The ChromaDB palace data and the token DB both live there.
-#  Back up /opt/mempalace and you back up everything.
+#  /opt/mempalace on the host is the single source of truth:
+#    /opt/mempalace/data       ChromaDB palace (drawers)
+#    /opt/mempalace/tokens.db  bearer tokens + OAuth state
+#    /opt/mempalace/home       MemPalace ~/.mempalace (knowledge graph,
+#                              entity registry, identity, config)
+#  Back up /opt/mempalace and you back up everything. Nothing stateful
+#  lives inside the container, so recreating it is safe.
 #
 #  Env vars (override in .env or in environment: below)
 #  ────────────────────────────────────────────────────
@@ -29,6 +33,7 @@ services:
       - "0.0.0.0:7891:7891"          # reachable from Cloudflare Tunnel
     volumes:
       - /opt/mempalace:/palace       # host path → container mount
+      - /opt/mempalace/home:/root/.mempalace  # knowledge graph etc. — MUST persist
     environment:
       PALACE_PATH:    /palace/data      # ChromaDB palace lives here
       DB_PATH:        /palace/tokens.db # shared token DB

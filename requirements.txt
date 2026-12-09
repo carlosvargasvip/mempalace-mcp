@@ -2,4 +2,7 @@ fastapi==0.115.6
 uvicorn[standard]==0.32.1
 pydantic==2.10.3
 python-multipart==0.0.20
-mempalace
+# Pinned to the version the live palace was created with. Upgrade deliberately,
+# after a backup: newer chromadb may migrate the on-disk format irreversibly.
+mempalace==3.0.0
+chromadb==1.5.7
