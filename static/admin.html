@@ -481,6 +481,9 @@
     <div class="status-dot" id="statusDot"></div>
     <span id="statusLabel">connecting…</span>
   </div>
+  <form method="POST" action="/logout" style="margin-left:1rem">
+    <button type="submit" class="btn btn-ghost">Sign out</button>
+  </form>
 </header>
 
 <main>
@@ -590,6 +593,7 @@
     };
     if (body) opts.body = JSON.stringify(body);
     const res = await fetch(path, opts);
+    if (res.status === 401) { window.location.href = '/login'; throw new Error('session expired'); }
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
     return res.json();
   }

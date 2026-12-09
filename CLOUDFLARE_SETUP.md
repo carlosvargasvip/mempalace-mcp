@@ -6,7 +6,7 @@
 ## Overview
 
 You will expose **only port 7891** (the MCP SSE bridge) via Cloudflare Tunnel.
-Port 7892 (admin portal) is bound to 127.0.0.1 on the server — reach it with an SSH tunnel
+Port 7892 (admin portal, HTTPS) stays internal — accessible from your local network
 by IP only. This is intentional. Never add the admin portal to the tunnel.
 
 ```
@@ -137,7 +137,7 @@ The admin portal runs on port 7892 and is NOT in the tunnel.
 Access it from any machine on your office network:
 
 ```
-ssh -L 7892:localhost:7892 <user>@<SERVER-LAN-IP>   # then http://localhost:7892
+https://<SERVER-LAN-IP>:7892
 ```
 
 Log in with `ADMIN_USER` / `ADMIN_PASSWORD` from your `.env` file.

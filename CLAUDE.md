@@ -42,7 +42,7 @@ Two FastAPI services sharing a SQLite database and ChromaDB volume:
   - Each client session gets an isolated subprocess; sessions tracked in-memory (`_sessions` dict)
 
 - **admin_server.py** (port 7892) — Token management API, internal network only
-  - CRUD REST endpoints under `/api/tokens` with HTTP Basic auth
+  - CRUD REST endpoints under `/api/tokens`, session-cookie auth via `/login` (in-memory sessions; restart logs out)
   - Serves `static/admin.html` — self-contained admin UI (dark theme, token lifecycle management)
   - Tokens are `mp_<32-char-urlsafe-random>`, stored in SQLite with active/revoked state
 
@@ -82,7 +82,7 @@ Environment variables via `.env` (see `.env.example`):
 - Python 3.13, FastAPI, uvicorn — no TypeScript in this repo
 - `common.py` holds shared DB access, schema migrations (token hashing), login limiter and startup secret checks; both services import it
 - Port 7891 is the only port exposed externally (via Cloudflare Tunnel)
-- Port 7892 is bound to 127.0.0.1 on the host (SSH tunnel for access)
+- Port 7892 serves HTTPS (self-signed cert auto-generated in /palace/certs, SANs from ADMIN_TLS_HOSTS) with a login page + session cookie; LAN-only, never in the tunnel
 - Containers run as UID 1000, read-only rootfs; /opt/mempalace must be owned by 1000:1000
 - Tokens are stored as SHA-256 hashes only; OAuth grants (`grant_id`) bind sessions and survive refresh
 - Live deployment: server 192.168.7.49, checkout at ~/mempalace-mcp, public URL https://homer.cavarpe.net (cloudflared runs on a different host, so 7891 must stay LAN-reachable)

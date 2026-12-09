@@ -25,8 +25,8 @@ Claude.ai / Cursor / n8n
   /opt/mempalace/tokens.db  ← token hashes + OAuth state (shared with admin)
   (everything on the host volume — recreating containers never loses data)
 
-  127.0.0.1:7892  ← admin_server.py  (token management UI)
-                    (host-local only — reach it with an SSH tunnel)
+  :7892 (HTTPS)  ← admin_server.py  (token management UI, login page)
+                   (LAN only — NEVER in the Cloudflare Tunnel)
 ```
 
 ## Container image
@@ -160,12 +160,15 @@ These steps are the same regardless of which deployment option you used.
 
 ### 1. Open the admin portal
 
-The admin port is bound to `127.0.0.1` on the server. Open an SSH tunnel, then browse locally:
+From any machine on your LAN:
 
 ```
-ssh -L 7892:localhost:7892 <user>@<SERVER-LAN-IP>
-# then open http://localhost:7892
+https://<SERVER-LAN-IP>:7892
 ```
+
+Sign in with `ADMIN_USER` / `ADMIN_PASSWORD`. The certificate is self-signed (generated on first
+start into `/opt/mempalace/certs`), so the browser warns once — accept it, or replace
+`cert.pem`/`key.pem` with your own. Set `ADMIN_TLS_HOSTS` to the server's LAN IP before first start.
 
 Log in with the `ADMIN_USER` / `ADMIN_PASSWORD` credentials from your `.env` file.
 
@@ -173,7 +176,7 @@ Log in with the `ADMIN_USER` / `ADMIN_PASSWORD` credentials from your `.env` fil
 
 Follow **[CLOUDFLARE_SETUP.md](CLOUDFLARE_SETUP.md)** to expose port 7891 at your subdomain (e.g. `https://mempalace.yourdomain.com`).
 
-> **Security:** Port 7892 (admin portal) must **never** be added to the tunnel — it is bound to the server's loopback interface only.
+> **Security:** Port 7892 (admin portal) must **never** be added to the tunnel — it is for your local network only.
 
 ### 3. Connect your AI clients
 
@@ -226,7 +229,7 @@ OAuth-issued tokens appear in the admin portal labeled `oauth:<client_name>`. Th
 
 **Step 1 — Create a token:**
 
-1. Open the admin portal (SSH tunnel → `http://localhost:7892`)
+1. Open the admin portal at `https://<SERVER-LAN-IP>:7892`
 2. Click **Issue Token**
 3. Give it a descriptive label (e.g. `claude-code`, `cursor`, `n8n-prod`)
 4. Copy the generated `mp_*` token — it is only shown once
@@ -342,7 +345,7 @@ curl -N -H "Authorization: Bearer mp_YOUR_TOKEN" \
 
 All tokens — whether created manually or issued via OAuth — are managed from the admin portal:
 
-- **View** all active and revoked tokens in the admin portal (via SSH tunnel)
+- **View** all active and revoked tokens at `https://<SERVER-LAN-IP>:7892`
 - **Revoke** a token to immediately block access (the token remains in the database for audit)
 - **Delete** a token to remove it entirely
 - OAuth tokens are labeled `oauth:<client_name>` for easy identification
@@ -395,6 +398,7 @@ Both require a Bearer token, and a session can only be used by the token that op
 - Consent page: values HTML-escaped, strict CSP, redirect host shown, per-IP lockout (5 failures / 15 min, IPv6 grouped by /64).
 - Dynamic client registration accepts only `https` redirect URIs (or `http` on loopback) and is rate-limited.
 - Services refuse to start with a weak/default password (<16 chars) or without an `https` `PUBLIC_URL`.
+- Admin portal: HTTPS only, login page with an 8-hour HttpOnly/Secure/SameSite=Strict session cookie, per-IP lockout.
 - Containers run as UID 1000 with a read-only root filesystem, all capabilities dropped and memory/PID limits.
 - `TRUSTED_PROXIES` (default: private ranges) controls which peers may set `CF-Connecting-IP`.
 

@@ -25,7 +25,7 @@ docker compose version >/dev/null 2>&1 || error "Docker Compose V2 is not instal
 cd "$SCRIPT_DIR"
 
 # ── 1. Data directory ────────────────────────────────────────────────────────
-sudo mkdir -p "$DATA_DIR" "$HOME_DIR" "$CACHE_DIR"
+sudo mkdir -p "$DATA_DIR" "$HOME_DIR" "$CACHE_DIR" "$PALACE_DIR/certs"
 # Containers run as UID/GID 1000.
 sudo chown -R 1000:1000 "$PALACE_DIR"
 info "Data directories ready under $PALACE_DIR (owned by 1000:1000)"
@@ -35,11 +35,13 @@ if [ ! -f .env ]; then
     PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 24)
     CONSENT=$(openssl rand -base64 24 | tr -d '/+=' | head -c 20)
     read -rp "  Public URL for OAuth (e.g. https://mempalace.yourdomain.com): " PUB_URL
+    LAN_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
     cat > .env <<EOF
 ADMIN_USER=admin
 ADMIN_PASSWORD=$PASSWORD
 OAUTH_CONSENT_PASSWORD=$CONSENT
 PUBLIC_URL=$PUB_URL
+ADMIN_TLS_HOSTS=${LAN_IP:-localhost},localhost,127.0.0.1
 EOF
     chmod 600 .env
     info "Generated .env"
@@ -77,12 +79,12 @@ SERVER_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
 
 info "MemPalace Bridge is running"
 echo ""
-echo "  Admin portal : ssh -L 7892:localhost:7892 $(whoami)@$SERVER_IP  then open http://localhost:7892"
+echo "  Admin portal : https://$SERVER_IP:7892  (self-signed certificate — accept the browser warning once)"
 echo "  MCP endpoint : http://$SERVER_IP:7891/sse"
 echo "  Health check : http://$SERVER_IP:7891/health"
 echo ""
 echo "  Next steps:"
-echo "    1. Open the admin portal (via SSH tunnel) and create a token"
+echo "    1. Open the admin portal and create a token"
 echo "    2. Configure Cloudflare Tunnel (see CLOUDFLARE_SETUP.md)"
 echo "    3. Add MCP server in Claude.ai with your token"
 echo ""
