@@ -29,7 +29,7 @@ tar -czf mempalace-backup-$(date +%Y%m%d).tar.gz /opt/mempalace/
 
 `deploy.sh` handles: data directory creation, .env generation with random password, image build (multi-stage), palace init, and service startup. Safe to re-run.
 
-There are no tests, linters, or build scripts beyond Docker.
+There are no committed tests; CI runs `py_compile`, builds the image and a Trivy scan (report-only).
 
 ## Architecture
 
@@ -48,7 +48,7 @@ Two FastAPI services sharing a SQLite database and ChromaDB volume:
 
 **Data flow:** Client → Cloudflare Tunnel → `/sse` (Bearer auth) → subprocess stdin/stdout → SSE events back to client
 
-**Shared state:** Both services read/write `/palace/tokens.db` (SQLite). ChromaDB data lives at `/palace/data`. MemPalace's `~/.mempalace` (knowledge graph, entity registry) is bind-mounted from `/opt/mempalace/home` — without that mount the KG lives in the container layer and is lost on recreate. Host volume is `/opt/mempalace`. `mempalace`/`chromadb` are pinned; upgrade only after a backup.
+**Shared state:** Both services read/write `/palace/tokens.db` (SQLite). ChromaDB data lives at `/palace/data`. MemPalace's `~/.mempalace` (knowledge graph, entity registry, config via `MEMPALACE_CONFIG_DIR`) is bind-mounted from `/opt/mempalace/home` to `/home/app/.mempalace` — without that mount the KG lives in the container layer and is lost on recreate. Host volume is `/opt/mempalace`. `mempalace`/`chromadb` are pinned; upgrade only after a backup.
 
 ## Authentication
 
@@ -58,9 +58,9 @@ Two auth methods, both produce the same `mp_*` Bearer tokens stored in SQLite:
   - `GET /.well-known/oauth-protected-resource` — RFC 9728 discovery
   - `GET /.well-known/oauth-authorization-server` — RFC 8414 metadata
   - `POST /register` — Dynamic Client Registration (RFC 7591)
-  - `GET /authorize` — Consent page (admin password required)
+  - `GET /authorize` — Consent page (OAUTH_CONSENT_PASSWORD required; per-IP lockout)
   - `POST /authorize` — Processes consent, issues auth code
-  - `POST /token` — Exchanges auth code + PKCE verifier for `mp_*` token
+  - `POST /token` — Auth code + PKCE → `mp_*` access token (30d) + rotating `mpr_*` refresh token (180d)
 - **Direct Bearer** — For Claude Desktop, Cursor, n8n. Token created in admin portal.
 
 OAuth-issued tokens appear in the admin portal labeled `oauth:<client_name>` and are revocable.
@@ -70,17 +70,22 @@ The `/sse` endpoint returns `401` with `WWW-Authenticate` header when unauthenti
 ## Configuration
 
 Environment variables via `.env` (see `.env.example`):
-- `ADMIN_USER` / `ADMIN_PASSWORD` — Admin portal auth + OAuth consent page
+- `ADMIN_USER` / `ADMIN_PASSWORD` — Admin portal auth (≥16 chars, enforced at startup)
+- `OAUTH_CONSENT_PASSWORD` — OAuth consent page password (falls back to ADMIN_PASSWORD)
 - `PALACE_PATH` — ChromaDB data directory (default: `/palace/data`)
 - `DB_PATH` — SQLite token database (default: `/palace/tokens.db`)
 - `MCP_PORT` / `ADMIN_PORT` — Service ports (defaults: 7891 / 7892)
-- `PUBLIC_URL` — Public HTTPS URL for OAuth discovery (e.g. `https://mempalace.yourdomain.com`). Falls back to `X-Forwarded-*` headers from Cloudflare Tunnel.
+- `PUBLIC_URL` — Public HTTPS URL for OAuth discovery (e.g. `https://mempalace.yourdomain.com`). Required — services refuse to start without it.
 
 ## Key Constraints
 
-- Python 3.12, FastAPI, uvicorn — no TypeScript in this repo
+- Python 3.13, FastAPI, uvicorn — no TypeScript in this repo
+- `common.py` holds shared DB access, schema migrations (token hashing), login limiter and startup secret checks; both services import it
 - Port 7891 is the only port exposed externally (via Cloudflare Tunnel)
-- Port 7892 must stay internal (admin access only)
+- Port 7892 is bound to 127.0.0.1 on the host (SSH tunnel for access)
+- Containers run as UID 1000, read-only rootfs; /opt/mempalace must be owned by 1000:1000
+- Tokens are stored as SHA-256 hashes only; OAuth grants (`grant_id`) bind sessions and survive refresh
+- Live deployment: server 192.168.7.49, checkout at ~/mempalace-mcp, public URL https://homer.cavarpe.net (cloudflared runs on a different host, so 7891 must stay LAN-reachable)
 - The `mempalace` package is an external dependency installed via pip
 - Docker-first: all deployment uses docker-compose with a single shared host volume
 - OAuth DB tables (`oauth_clients`, `oauth_auth_codes`) share the same `tokens.db`

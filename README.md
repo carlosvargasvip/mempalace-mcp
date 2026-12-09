@@ -13,17 +13,20 @@ Claude.ai / Cursor / n8n
   Cloudflare Tunnel
          │
          ▼
-  localhost:7891  ← mcp_bridge.py  (SSE → stdio proxy)
+  :7891  ← mcp_bridge.py  (/mcp Streamable HTTP + legacy /sse → stdio)
          │
          ▼
-  MemPalace MCP server (subprocess, 19 tools)
+  MemPalace MCP server (subprocess per session, mempalace 3.12)
          │
          ▼
-  /opt/mempalace/data  ← ChromaDB  (host volume, never inside container)
-  /opt/mempalace/tokens.db          (shared with admin)
+  /opt/mempalace/data       ← ChromaDB drawers
+  /opt/mempalace/home       ← ~/.mempalace: knowledge graph, registries, config
+  /opt/mempalace/cache      ← embedding model cache
+  /opt/mempalace/tokens.db  ← token hashes + OAuth state (shared with admin)
+  (everything on the host volume — recreating containers never loses data)
 
-  localhost:7892  ← admin_server.py  (token management UI)
-                     (internal network only — NOT in CF Tunnel)
+  127.0.0.1:7892  ← admin_server.py  (token management UI)
+                    (host-local only — reach it with an SSH tunnel)
 ```
 
 ## Container image
@@ -48,7 +51,7 @@ cd mempalace-mcp
 
 `deploy.sh` will:
 1. Create `/opt/mempalace/data` on the host
-2. Generate `.env` with a random admin password (prints it once — save it)
+2. Generate `.env` with random admin + consent passwords (prints them once — save them)
 3. Pull the image from GHCR
 4. Initialize the MemPalace data store (first run only)
 5. Start both services via `docker compose up -d`
@@ -70,7 +73,7 @@ sudo chown -R $USER:$USER /opt/mempalace
 
 ```bash
 cp .env.example .env
-nano .env          # set ADMIN_PASSWORD to something strong
+nano .env          # ADMIN_PASSWORD + OAUTH_CONSENT_PASSWORD (≥16 chars), PUBLIC_URL
 ```
 
 ### 3. Initialize the palace
@@ -79,6 +82,7 @@ Run the init command inside the container (no need to install anything on the ho
 
 ```bash
 echo "" | docker run --rm -i -v /opt/mempalace:/palace \
+  -v /opt/mempalace/home:/home/app/.mempalace \
   ghcr.io/carlosvargasvip/mempalace-mcp:latest \
   mempalace init /palace/data
 ```
@@ -114,55 +118,16 @@ docker compose up -d
    | Name             | Value                      |
    |------------------|----------------------------|
    | `ADMIN_USER`     | `admin`                    |
-   | `ADMIN_PASSWORD` | *(your strong password)*   |
+   | `ADMIN_PASSWORD` | *(≥16 chars)*              |
+   | `OAUTH_CONSENT_PASSWORD` | *(≥16 chars, different)* |
    | `PUBLIC_URL`     | `https://mempalace.yourdomain.com` |
 4. Click **Deploy the stack**
 
 ### Manual compose paste
 
-If you prefer not to link a repository, go to **Stacks → Add stack → Web editor** and paste:
-
-```yaml
-services:
-  mcp:
-    image: ghcr.io/carlosvargasvip/mempalace-mcp:latest
-    command: python mcp_bridge.py
-    restart: unless-stopped
-    ports:
-      - "7891:7891"
-    volumes:
-      - /opt/mempalace:/palace
-    environment:
-      PALACE_PATH: /palace/data
-      DB_PATH: /palace/tokens.db
-      MCP_PORT: "7891"
-      ADMIN_USER: ${ADMIN_USER:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-changeme}
-      PUBLIC_URL: ${PUBLIC_URL:-}
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:7891/health')"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-
-  admin:
-    image: ghcr.io/carlosvargasvip/mempalace-mcp:latest
-    command: python admin_server.py
-    restart: unless-stopped
-    ports:
-      - "7892:7892"
-    volumes:
-      - /opt/mempalace:/palace
-    environment:
-      DB_PATH: /palace/tokens.db
-      ADMIN_PORT: "7892"
-      ADMIN_USER: ${ADMIN_USER:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-changeme}
-    depends_on:
-      - mcp
-```
-
-Add the `ADMIN_USER` and `ADMIN_PASSWORD` environment variables in the **Environment variables** section below the editor before deploying.
+Paste the contents of [`docker-compose.yml`](docker-compose.yml) into **Stacks → Add stack →
+Web editor** and set the environment variables above. Create `/opt/mempalace/{data,home,cache}`
+owned by UID/GID `1000` first — the containers run as that non-root user.
 
 ### Initialize the palace (once)
 
@@ -195,10 +160,11 @@ These steps are the same regardless of which deployment option you used.
 
 ### 1. Open the admin portal
 
-From any machine on your LAN:
+The admin port is bound to `127.0.0.1` on the server. Open an SSH tunnel, then browse locally:
 
 ```
-http://<SERVER-LAN-IP>:7892
+ssh -L 7892:localhost:7892 <user>@<SERVER-LAN-IP>
+# then open http://localhost:7892
 ```
 
 Log in with the `ADMIN_USER` / `ADMIN_PASSWORD` credentials from your `.env` file.
@@ -207,7 +173,7 @@ Log in with the `ADMIN_USER` / `ADMIN_PASSWORD` credentials from your `.env` fil
 
 Follow **[CLOUDFLARE_SETUP.md](CLOUDFLARE_SETUP.md)** to expose port 7891 at your subdomain (e.g. `https://mempalace.yourdomain.com`).
 
-> **Security:** Port 7892 (admin portal) must **never** be added to the tunnel — it should only be accessible on your local network.
+> **Security:** Port 7892 (admin portal) must **never** be added to the tunnel — it is bound to the server's loopback interface only.
 
 ### 3. Connect your AI clients
 
@@ -229,7 +195,7 @@ MemPalace Bridge supports two authentication methods. Choose the one that matche
 1. The client connects to `https://mempalace.yourdomain.com/sse`
 2. The bridge returns `401` with a `WWW-Authenticate` header
 3. The client discovers OAuth endpoints via `/.well-known/oauth-authorization-server`
-4. A consent page opens — you enter your **admin password** to approve
+4. A consent page opens — you enter your **consent password** (`OAUTH_CONSENT_PASSWORD`) to approve
 5. The client receives an `mp_*` token automatically
 
 **Claude.ai setup:**
@@ -239,10 +205,10 @@ MemPalace Bridge supports two authentication methods. Choose the one that matche
    ```
    https://mempalace.yourdomain.com/sse
    ```
-3. Claude.ai opens the consent page — enter your **admin password** and approve
+3. Claude.ai opens the consent page — enter your **consent password** (`OAUTH_CONSENT_PASSWORD`) and approve
 4. Done — all 19 MemPalace tools are now available in your conversations
 
-OAuth-issued tokens appear in the admin portal labeled `oauth:<client_name>` and can be revoked at any time.
+OAuth-issued tokens appear in the admin portal labeled `oauth:<client_name>`. They expire after 30 days and are renewed automatically with rotating refresh tokens (180 days). Revoking or deleting one revokes the whole grant.
 
 ---
 
@@ -260,7 +226,7 @@ OAuth-issued tokens appear in the admin portal labeled `oauth:<client_name>` and
 
 **Step 1 — Create a token:**
 
-1. Open the admin portal at `http://<SERVER-LAN-IP>:7892`
+1. Open the admin portal (SSH tunnel → `http://localhost:7892`)
 2. Click **Issue Token**
 3. Give it a descriptive label (e.g. `claude-code`, `cursor`, `n8n-prod`)
 4. Copy the generated `mp_*` token — it is only shown once
@@ -376,7 +342,7 @@ curl -N -H "Authorization: Bearer mp_YOUR_TOKEN" \
 
 All tokens — whether created manually or issued via OAuth — are managed from the admin portal:
 
-- **View** all active and revoked tokens at `http://<SERVER-LAN-IP>:7892`
+- **View** all active and revoked tokens in the admin portal (via SSH tunnel)
 - **Revoke** a token to immediately block access (the token remains in the database for audit)
 - **Delete** a token to remove it entirely
 - OAuth tokens are labeled `oauth:<client_name>` for easy identification
@@ -411,3 +377,30 @@ docker build -t mempalace-mcp .
 
 The Dockerfile uses a multi-stage build — the final image contains only the
 Python runtime and dependencies, no build tools.
+
+---
+
+## Transports
+
+| Endpoint | Transport | Notes |
+|---|---|---|
+| `/mcp` | Streamable HTTP (current MCP spec) | Preferred for new clients (`claude mcp add --transport http …/mcp`) |
+| `/sse` + `/messages` | HTTP+SSE (legacy) | Kept for existing clients |
+
+Both require a Bearer token, and a session can only be used by the token that opened it.
+
+## Security model
+
+- Only SHA-256 hashes of tokens are stored; the raw token is shown once at creation.
+- Consent page: values HTML-escaped, strict CSP, redirect host shown, per-IP lockout (5 failures / 15 min, IPv6 grouped by /64).
+- Dynamic client registration accepts only `https` redirect URIs (or `http` on loopback) and is rate-limited.
+- Services refuse to start with a weak/default password (<16 chars) or without an `https` `PUBLIC_URL`.
+- Containers run as UID 1000 with a read-only root filesystem, all capabilities dropped and memory/PID limits.
+- `TRUSTED_PROXIES` (default: private ranges) controls which peers may set `CF-Connecting-IP`.
+
+## Upgrading MemPalace
+
+`mempalace` and `chromadb` are pinned in `requirements.txt` and excluded from Dependabot. To upgrade:
+back up `/opt/mempalace`, bump the pin on a branch (CI publishes `:branch-<name>`), run that image
+against a **copy** of `/opt/mempalace`, compare `mempalace_status` / `mempalace_kg_stats`, then merge.
+New ChromaDB versions may migrate the on-disk format on first open — rollback means restoring the backup.

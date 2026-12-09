@@ -6,7 +6,7 @@
 ## Overview
 
 You will expose **only port 7891** (the MCP SSE bridge) via Cloudflare Tunnel.
-Port 7892 (admin portal) stays internal — accessible from your office network
+Port 7892 (admin portal) is bound to 127.0.0.1 on the server — reach it with an SSH tunnel
 by IP only. This is intentional. Never add the admin portal to the tunnel.
 
 ```
@@ -127,7 +127,7 @@ curl -H "Authorization: Bearer mp_YOUR_TOKEN" \
    - **URL**: `https://mempalace.carlosvargas.com/sse`
    - **Header name**: `Authorization`
    - **Header value**: `Bearer mp_YOUR_TOKEN`
-4. Save — Claude.ai will call `/sse` and discover all 19 MemPalace tools.
+4. Save — Claude.ai will call `/sse` and discover the MemPalace tools (`/mcp` also works).
 
 ---
 
@@ -137,7 +137,7 @@ The admin portal runs on port 7892 and is NOT in the tunnel.
 Access it from any machine on your office network:
 
 ```
-http://<SERVER-LAN-IP>:7892
+ssh -L 7892:localhost:7892 <user>@<SERVER-LAN-IP>   # then http://localhost:7892
 ```
 
 Log in with `ADMIN_USER` / `ADMIN_PASSWORD` from your `.env` file.

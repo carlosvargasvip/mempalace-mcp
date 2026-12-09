@@ -27,7 +27,7 @@ SCHEMA_VERSION = 2
 
 # Passwords that must never be accepted at startup.
 _WEAK_PASSWORDS = {"", "changeme", "change_this_to_a_strong_password", "admin", "password"}
-MIN_PASSWORD_LEN = 12
+MIN_PASSWORD_LEN = 16
 
 
 # ── Time ─────────────────────────────────────────────────────────────────────
@@ -238,11 +238,24 @@ class LoginLimiter:
         self._fails[key] = lst
         return lst
 
+    @staticmethod
+    def _key(ip: str) -> str:
+        # Group IPv6 clients by /64 so one allocation can't rotate past the limit.
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return ip
+        if addr.version == 6:
+            return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+        return ip
+
     def blocked(self, ip: str) -> bool:
+        ip = self._key(ip)
         t = time.monotonic()
         return self._locked_until.get(ip, 0) > t
 
     def fail(self, ip: str) -> None:
+        ip = self._key(ip)
         t = time.monotonic()
         lst = self._prune(ip, t)
         lst.append(t)
@@ -253,7 +266,7 @@ class LoginLimiter:
             self._fails = {k: v for k, v in self._fails.items() if v and t - v[-1] < self.window}
 
     def success(self, ip: str) -> None:
-        self._fails.pop(ip, None)
+        self._fails.pop(self._key(ip), None)
 
 
 class RateLimiter:

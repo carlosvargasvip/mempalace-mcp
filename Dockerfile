@@ -10,7 +10,9 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
+    && pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir --upgrade setuptools urllib3 msgpack \
+    && pip check
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
 FROM python:3.13-slim
@@ -18,8 +20,9 @@ FROM python:3.13-slim
 LABEL org.opencontainers.image.source=https://github.com/carlosvargasvip/mempalace-mcp
 
 # onnxruntime (chromadb dep) needs libgomp at runtime
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libgomp1 \
+# Pull Debian security fixes on top of the base image.
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Run as an unprivileged user. UID/GID 1000 matches the owner of /opt/mempalace
