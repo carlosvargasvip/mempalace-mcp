@@ -9,6 +9,7 @@ Shared helpers for the MemPalace bridge and admin server.
 """
 
 import hashlib
+import ipaddress
 import logging
 import os
 import secrets
@@ -220,14 +221,14 @@ def cleanup_expired() -> None:
 
 class LoginLimiter:
     """
-    Counts failed password attempts per client IP and globally.
-    - per IP:  `per_ip` failures within `window` seconds → locked for `lockout` seconds
-    - global:  `global_max` failures within `window` → everyone locked for `lockout`
-    The global limit stops distributed guessing; it can lock you out too, briefly.
+    Counts failed password attempts per client IP: `per_ip` failures within
+    `window` seconds lock that IP for `lockout` seconds. There is deliberately no
+    global lockout — it would let anyone lock the owner out. Distributed guessing
+    is defeated by the password strength enforced at startup.
     """
 
-    def __init__(self, per_ip=5, global_max=20, window=900, lockout=900):
-        self.per_ip, self.global_max = per_ip, global_max
+    def __init__(self, per_ip=5, window=900, lockout=900):
+        self.per_ip = per_ip
         self.window, self.lockout = window, lockout
         self._fails: dict[str, list[float]] = {}
         self._locked_until: dict[str, float] = {}
@@ -239,16 +240,17 @@ class LoginLimiter:
 
     def blocked(self, ip: str) -> bool:
         t = time.monotonic()
-        return any(self._locked_until.get(k, 0) > t for k in (ip, "*"))
+        return self._locked_until.get(ip, 0) > t
 
     def fail(self, ip: str) -> None:
         t = time.monotonic()
-        for key, limit in ((ip, self.per_ip), ("*", self.global_max)):
-            lst = self._prune(key, t)
-            lst.append(t)
-            if len(lst) >= limit:
-                self._locked_until[key] = t + self.lockout
-                logger.warning(f"Login lockout engaged for {'all clients' if key == '*' else key}")
+        lst = self._prune(ip, t)
+        lst.append(t)
+        if len(lst) >= self.per_ip:
+            self._locked_until[ip] = t + self.lockout
+            logger.warning(f"Login lockout engaged for {ip}")
+        if len(self._fails) > 10000:        # bound memory under IP rotation
+            self._fails = {k: v for k, v in self._fails.items() if v and t - v[-1] < self.window}
 
     def success(self, ip: str) -> None:
         self._fails.pop(ip, None)
@@ -272,11 +274,30 @@ class RateLimiter:
         return True
 
 
+def _trusted_proxies() -> list:
+    raw = os.environ.get("TRUSTED_PROXIES", "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128")
+    return [ipaddress.ip_network(x.strip(), strict=False) for x in raw.split(",") if x.strip()]
+
+TRUSTED_PROXIES = _trusted_proxies()
+
+
 def client_ip(request) -> str:
-    """Best-effort client IP. Cloudflare sets CF-Connecting-IP on tunnelled requests."""
-    h = request.headers
-    ip = h.get("cf-connecting-ip") or h.get("x-forwarded-for", "").split(",")[0].strip()
-    return ip or (request.client.host if request.client else "unknown")
+    """
+    Client IP for rate limiting. Forwarded headers (Cloudflare's CF-Connecting-IP,
+    X-Forwarded-For) are honoured only when the TCP peer is a trusted proxy —
+    cloudflared runs on the LAN — so a direct client cannot pick its own IP.
+    """
+    peer = request.client.host if request.client else "unknown"
+    try:
+        trusted = any(ipaddress.ip_address(peer) in n for n in TRUSTED_PROXIES)
+    except ValueError:
+        trusted = False
+    if trusted:
+        h = request.headers
+        fwd = h.get("cf-connecting-ip") or h.get("x-forwarded-for", "").split(",")[0].strip()
+        if fwd:
+            return fwd
+    return peer
 
 
 # ── Startup checks ───────────────────────────────────────────────────────────

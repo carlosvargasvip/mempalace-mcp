@@ -151,12 +151,13 @@ async def activate_token(token_id: str, _: None = Depends(require_admin)):
 @app.delete("/api/tokens/{token_id}")
 async def delete_token(token_id: str, _: None = Depends(require_admin)):
     with db() as conn:
+        # Deleting any token of an OAuth grant removes the whole grant.
         grant = _grant_of(conn, token_id)
-        conn.execute("DELETE FROM tokens WHERE id=?", (token_id,))
-        if not conn.execute("SELECT 1 FROM tokens WHERE grant_id=?", (grant,)).fetchone():
-            conn.execute("DELETE FROM oauth_refresh_tokens WHERE family_id=?", (grant,))
+        conn.execute("DELETE FROM tokens WHERE id=? OR grant_id=?", (token_id, grant))
+        conn.execute("DELETE FROM oauth_refresh_tokens WHERE family_id=?", (grant,))
     return {"deleted": True}
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="info", server_header=False)
+    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="info",
+                proxy_headers=False, server_header=False)

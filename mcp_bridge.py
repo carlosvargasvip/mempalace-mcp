@@ -322,6 +322,46 @@ app = FastAPI(title="MemPalace MCP Bridge", docs_url=None, redoc_url=None,
               openapi_url=None, lifespan=lifespan)
 
 
+class _TooLarge(Exception):
+    pass
+
+
+class BodyLimitMiddleware:
+    """Enforce MAX_BODY on the bytes actually received (covers chunked uploads)."""
+
+    def __init__(self, app, max_body: int):
+        self.app, self.max_body = app, max_body
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        received, started = 0, False
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_body:
+                    raise _TooLarge()
+            return message
+
+        async def tracking_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except _TooLarge:
+            if not started:
+                await Response("Payload too large", status_code=413)(scope, receive, send)
+
+
+app.add_middleware(BodyLimitMiddleware, max_body=MAX_BODY)
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     cl = request.headers.get("content-length")
@@ -376,7 +416,7 @@ async def register_client(request: Request):
         return JSONResponse({"error": "too_many_requests"}, status_code=429)
     try:
         body = await request.json()
-    except Exception:
+    except ValueError:  # bad JSON / encoding; oversize bodies propagate to the 413 handler
         return JSONResponse({"error": "invalid_client_metadata"}, status_code=400)
     if not isinstance(body, dict):
         return JSONResponse({"error": "invalid_client_metadata"}, status_code=400)
@@ -808,4 +848,4 @@ async def messages(request: Request):
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="info",
-                proxy_headers=True, forwarded_allow_ips="*", server_header=False)
+                proxy_headers=False, server_header=False)
