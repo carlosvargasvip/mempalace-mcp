@@ -33,6 +33,10 @@ RUN groupadd --gid 1000 app \
     && chown -R app:app /palace /home/app
 
 COPY --from=builder /opt/venv /opt/venv
+# pip is not needed at runtime, and its vendored libraries carry their own CVEs.
+RUN /opt/venv/bin/python -m pip uninstall -y pip \
+    && python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python3.13/ensurepip
 ENV PATH="/opt/venv/bin:$PATH" \
     HOME=/home/app \
     MEMPALACE_CONFIG_DIR=/home/app/.mempalace \
