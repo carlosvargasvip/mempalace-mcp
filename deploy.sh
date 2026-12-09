@@ -4,7 +4,8 @@ set -euo pipefail
 IMAGE="ghcr.io/carlosvargasvip/mempalace-mcp:latest"
 PALACE_DIR="/opt/mempalace"
 DATA_DIR="$PALACE_DIR/data"
-HOME_DIR="$PALACE_DIR/home"   # mounted at /root/.mempalace (knowledge graph)
+HOME_DIR="$PALACE_DIR/home"   # mounted at /home/app/.mempalace (knowledge graph)
+CACHE_DIR="$PALACE_DIR/cache" # embedding model cache
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 GREEN='\033[0;32m'
@@ -24,45 +25,44 @@ docker compose version >/dev/null 2>&1 || error "Docker Compose V2 is not instal
 cd "$SCRIPT_DIR"
 
 # ── 1. Data directory ────────────────────────────────────────────────────────
-for d in "$DATA_DIR" "$HOME_DIR"; do
-    if [ ! -d "$d" ]; then
-        info "Creating $d"
-        sudo mkdir -p "$d"
-        sudo chown "$(id -u):$(id -g)" "$PALACE_DIR" "$d"
-    else
-        info "$d exists"
-    fi
-done
+sudo mkdir -p "$DATA_DIR" "$HOME_DIR" "$CACHE_DIR"
+# Containers run as UID/GID 1000.
+sudo chown -R 1000:1000 "$PALACE_DIR"
+info "Data directories ready under $PALACE_DIR (owned by 1000:1000)"
 
 # ── 2. Environment file ─────────────────────────────────────────────────────
 if [ ! -f .env ]; then
     PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 24)
+    CONSENT=$(openssl rand -base64 24 | tr -d '/+=' | head -c 20)
     read -rp "  Public URL for OAuth (e.g. https://mempalace.yourdomain.com): " PUB_URL
     cat > .env <<EOF
 ADMIN_USER=admin
 ADMIN_PASSWORD=$PASSWORD
+OAUTH_CONSENT_PASSWORD=$CONSENT
 PUBLIC_URL=$PUB_URL
 EOF
+    chmod 600 .env
     info "Generated .env"
     echo ""
     echo -e "  ${BOLD}Admin credentials (save these now):${NC}"
     echo "    Username: admin"
     echo "    Password: $PASSWORD"
+    echo "    OAuth consent password: $CONSENT"
     echo ""
 else
     info ".env already exists — skipping"
 fi
 
 # ── 3. Pull image ───────────────────────────────────────────────────────────
-info "Pulling $IMAGE..."
-docker pull "$IMAGE"
+info "Pulling images..."
+docker compose pull
 
 # ── 4. Initialize palace ────────────────────────────────────────────────────
 if [ ! -f "$DATA_DIR/mempalace.yaml" ]; then
     info "Initializing MemPalace data store..."
-    echo "" | docker run --rm -i -v "$PALACE_DIR:/palace" -v "$HOME_DIR:/root/.mempalace" "$IMAGE" mempalace init /palace/data
+    echo "" | docker run --rm -i -v "$PALACE_DIR:/palace" -v "$HOME_DIR:/home/app/.mempalace" -v "$CACHE_DIR:/home/app/.cache" "$IMAGE" mempalace init /palace/data
     info "Building ChromaDB index..."
-    docker run --rm -v "$PALACE_DIR:/palace" -v "$HOME_DIR:/root/.mempalace" "$IMAGE" mempalace mine /palace/data
+    docker run --rm -v "$PALACE_DIR:/palace" -v "$HOME_DIR:/home/app/.mempalace" -v "$CACHE_DIR:/home/app/.cache" "$IMAGE" mempalace mine /palace/data
 else
     info "Palace already initialized"
 fi
@@ -77,12 +77,12 @@ SERVER_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
 
 info "MemPalace Bridge is running"
 echo ""
-echo "  Admin portal : http://$SERVER_IP:7892"
+echo "  Admin portal : ssh -L 7892:localhost:7892 $(whoami)@$SERVER_IP  then open http://localhost:7892"
 echo "  MCP endpoint : http://$SERVER_IP:7891/sse"
 echo "  Health check : http://$SERVER_IP:7891/health"
 echo ""
 echo "  Next steps:"
-echo "    1. Open the admin portal and create a token"
+echo "    1. Open the admin portal (via SSH tunnel) and create a token"
 echo "    2. Configure Cloudflare Tunnel (see CLOUDFLARE_SETUP.md)"
 echo "    3. Add MCP server in Claude.ai with your token"
 echo ""

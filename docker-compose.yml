@@ -3,63 +3,82 @@
 #
 #  Ports
 #  ─────
-#  7891  MCP SSE endpoint  →  expose via Cloudflare Tunnel
-#  7892  Admin portal      →  internal network only (never add to CF Tunnel)
+#  7891  MCP endpoint  →  reached by Cloudflare Tunnel (cloudflared runs on another
+#                         machine, so this binds to all interfaces)
+#  7892  Admin portal  →  127.0.0.1 only. Use an SSH tunnel:
+#                         ssh -L 7892:localhost:7892 <user>@<server>
 #
 #  Volume
 #  ──────
 #  /opt/mempalace on the host is the single source of truth:
 #    /opt/mempalace/data       ChromaDB palace (drawers)
-#    /opt/mempalace/tokens.db  bearer tokens + OAuth state
+#    /opt/mempalace/tokens.db  token hashes + OAuth state
 #    /opt/mempalace/home       MemPalace ~/.mempalace (knowledge graph,
 #                              entity registry, identity, config)
+#    /opt/mempalace/cache      embedding model cache
 #  Back up /opt/mempalace and you back up everything. Nothing stateful
 #  lives inside the container, so recreating it is safe.
+#  Containers run as UID 1000 — /opt/mempalace must be owned by 1000:1000.
 #
-#  Env vars (override in .env or in environment: below)
-#  ────────────────────────────────────────────────────
-#  ADMIN_USER       admin username          (default: admin)
-#  ADMIN_PASSWORD   admin password          (CHANGE THIS)
+#  Env vars (.env)
+#  ───────────────
+#  ADMIN_USER / ADMIN_PASSWORD   admin portal login (≥12 chars, required)
+#  OAUTH_CONSENT_PASSWORD        password typed on the OAuth consent page
+#  PUBLIC_URL                    https URL of the tunnel (required)
+#  IMAGE_TAG                     image tag to run (default: latest)
 # ─────────────────────────────────────────────────────────────────────────────
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
 
 services:
 
-  # ── MCP Bridge ─────────────────────────────────────────────────────────────
   mcp:
-    image: ghcr.io/carlosvargasvip/mempalace-mcp:latest
+    <<: *hardening
+    image: ghcr.io/carlosvargasvip/mempalace-mcp:${IMAGE_TAG:-latest}
     command: python mcp_bridge.py
-    restart: unless-stopped
     ports:
-      - "0.0.0.0:7891:7891"          # reachable from Cloudflare Tunnel
+      - "0.0.0.0:7891:7891"
     volumes:
-      - /opt/mempalace:/palace       # host path → container mount
-      - /opt/mempalace/home:/root/.mempalace  # knowledge graph etc. — MUST persist
+      - /opt/mempalace:/palace
+      - /opt/mempalace/home:/home/app/.mempalace   # knowledge graph — MUST persist
+      - /opt/mempalace/cache:/home/app/.cache
     environment:
-      PALACE_PATH:    /palace/data      # ChromaDB palace lives here
-      DB_PATH:        /palace/tokens.db # shared token DB
-      MCP_PORT:       "7891"
-      ADMIN_USER:     "${ADMIN_USER:-admin}"
-      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-changeme}"
-      PUBLIC_URL:     "${PUBLIC_URL:-}"  # e.g. https://mempalace.yourdomain.com
+      PALACE_PATH: /palace/data
+      DB_PATH:     /palace/tokens.db
+      MCP_PORT:    "7891"
+      ADMIN_USER:             "${ADMIN_USER:-admin}"
+      ADMIN_PASSWORD:         "${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}"
+      OAUTH_CONSENT_PASSWORD: "${OAUTH_CONSENT_PASSWORD:-}"
+      PUBLIC_URL:             "${PUBLIC_URL:?set PUBLIC_URL in .env}"
+    mem_limit: 3g
+    pids_limit: 512
     healthcheck:
       test:  ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:7891/health')"]
       interval: 30s
       timeout:  5s
       retries:  3
 
-  # ── Admin Portal ────────────────────────────────────────────────────────────
   admin:
-    image: ghcr.io/carlosvargasvip/mempalace-mcp:latest
+    <<: *hardening
+    image: ghcr.io/carlosvargasvip/mempalace-mcp:${IMAGE_TAG:-latest}
     command: python admin_server.py
-    restart: unless-stopped
     ports:
-      - "0.0.0.0:7892:7892"          # internal network only — NOT via CF Tunnel
+      - "127.0.0.1:7892:7892"
     volumes:
-      - /opt/mempalace:/palace       # same volume — same tokens.db
+      - /opt/mempalace:/palace
     environment:
       DB_PATH:        /palace/tokens.db
       ADMIN_PORT:     "7892"
       ADMIN_USER:     "${ADMIN_USER:-admin}"
-      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-changeme}"   # override via .env !
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}"
+    mem_limit: 256m
+    pids_limit: 64
     depends_on:
       - mcp

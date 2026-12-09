@@ -688,7 +688,8 @@
     desc.textContent = `${tokens.length} token${tokens.length !== 1 ? 's' : ''}`;
 
     tbody.innerHTML = tokens.map(t => {
-      const preview = t.token.slice(0, 12) + '…' + t.token.slice(-4);
+      const preview = esc(t.token_hint || '') + (t.expires_at
+        ? ` <span style="color:var(--muted)">· exp ${fmtDate(t.expires_at)}</span>` : '');
       const created = fmtDate(t.created_at);
       const used    = t.last_used ? fmtDate(t.last_used) : '<span style="color:var(--muted)">—</span>';
       const badge   = t.active
@@ -789,7 +790,7 @@
   }
 
   function esc(s) {
-    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
   }
 
   // Close modal on overlay click

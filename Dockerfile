@@ -1,5 +1,5 @@
 # ── Builder ──────────────────────────────────────────────────────────────────
-FROM python:3.12-slim AS builder
+FROM python:3.13-slim AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git build-essential \
@@ -9,10 +9,11 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -r requirements.txt
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 LABEL org.opencontainers.image.source=https://github.com/carlosvargasvip/mempalace-mcp
 
@@ -21,14 +22,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
+# Run as an unprivileged user. UID/GID 1000 matches the owner of /opt/mempalace
+# on the host so bind-mounted files stay writable.
+RUN groupadd --gid 1000 app \
+    && useradd --uid 1000 --gid 1000 --create-home --home-dir /home/app app \
+    && mkdir -p /palace/data /home/app/.mempalace /home/app/.cache \
+    && chown -R app:app /palace /home/app
+
 COPY --from=builder /opt/venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
+ENV PATH="/opt/venv/bin:$PATH" \
+    HOME=/home/app \
+    MEMPALACE_CONFIG_DIR=/home/app/.mempalace \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY mcp_bridge.py   .
-COPY admin_server.py .
-COPY static/         ./static/
+COPY common.py mcp_bridge.py admin_server.py ./
+COPY static/ ./static/
 
-RUN mkdir -p /palace/data
+USER app
 
 EXPOSE 7891 7892
