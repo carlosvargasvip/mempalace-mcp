@@ -1,5 +1,5 @@
 # ── Builder ──────────────────────────────────────────────────────────────────
-FROM python:3.13-slim AS builder
+FROM python:3.15-slim AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git build-essential \
@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip check
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 LABEL org.opencontainers.image.source=https://github.com/carlosvargasvip/mempalace-mcp
 
