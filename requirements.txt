@@ -1,7 +1,7 @@
 fastapi==0.166.0
 uvicorn[standard]==0.56.0
 pydantic==2.14.4
-python-multipart==0.0.34
+python-multipart==0.0.37
 # Upgrade mempalace/chromadb only after a backup of /opt/mempalace, and test
 # against a copy first: chromadb may migrate the on-disk format irreversibly.
 mempalace==3.12.0
